@@ -237,19 +237,24 @@ public enum RockstarLauncher {
     /// In Windowed Borderless, RDR2 makes its window the size of its resolution setting, and its
     /// defaults (and Safe Mode) pick one smaller than the desktop: 1147×745 on a 1512×982 MacBook,
     /// a small window mid-screen. Sets a borderless window's resolution to the desktop's (also
-    /// after moving between displays), and, with `display`, the adapter and output it opens on
-    /// (`adapterIndex`/`outputIndex`: Wine gives each Mac display its own adapter, so this is the
-    /// display the game puts its window on). With `anyScreenType`, also a fullscreen or windowed
-    /// one: for the tested settings on their first launch, which were made on another Mac's
-    /// desktop. Returns whether it changed anything.
+    /// after moving between displays). With `anyScreenType`, also a fullscreen or windowed one: for
+    /// the tested settings on their first launch, which were made on another Mac's desktop.
+    /// `display` is written whatever the screen type: Wine gives each Mac display its own adapter,
+    /// so `adapterIndex`/`outputIndex` are how the game opens on the one the player chose, including
+    /// a Fullscreen game that would otherwise re-pin itself to the main display. Returns whether it
+    /// changed anything.
     @discardableResult
     static func fitWindow(prefix: URL, desktop: (width: Int, height: Int), display: (adapter: Int, output: Int)? = nil,
                           anyScreenType: Bool = false) throws -> Bool {
         let file = rdr2Settings(prefix: prefix)
-        guard var text = try? String(contentsOf: file, encoding: .utf8),
-              anyScreenType || settingValue("windowed", in: text) == borderless else { return false }
-        var wanted = ["screenWidth": desktop.width, "screenHeight": desktop.height,
-                      "screenWidthWindowed": desktop.width, "screenHeightWindowed": desktop.height]
+        guard var text = try? String(contentsOf: file, encoding: .utf8) else { return false }
+        var wanted: [String: Int] = [:]
+        if anyScreenType || settingValue("windowed", in: text) == borderless {
+            wanted["screenWidth"] = desktop.width
+            wanted["screenHeight"] = desktop.height
+            wanted["screenWidthWindowed"] = desktop.width
+            wanted["screenHeightWindowed"] = desktop.height
+        }
         if let display {
             wanted["adapterIndex"] = display.adapter
             wanted["outputIndex"] = display.output

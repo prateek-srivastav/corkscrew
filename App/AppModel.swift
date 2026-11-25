@@ -231,6 +231,7 @@ final class AppModel {
                 self.refreshRunningBottles()
                 await self.refreshRunningPrograms()
                 self.updateWhilePlaying()
+                await self.followGameDisplays()
                 // While Steam may be installing or uninstalling games, look at its manifests now and then
                 // (not while a game runs: Steam doesn't download then, and the game needs the Mac).
                 tick += 1
@@ -498,6 +499,10 @@ final class AppModel {
 
     @ObservationIgnored private var wasGameRunning = false
     @ObservationIgnored private var loweredPrograms: Set<pid_t> = []
+    /// The display the game's window was last seen on, and how long it has been on a new one: a drag
+    /// that lasts a few looks is where the player plays, not a window passing between displays.
+    @ObservationIgnored private var windowDisplays: [Game.ID: CGDirectDisplayID] = [:]
+    @ObservationIgnored private var displayChoices: [Game.ID: (uuid: String?, looks: Int)] = [:]
 
     /// Gives the Mac to a game while one runs: drops decoded art, and (when set) lowers the
     /// launchers once the game is up. Puts the launchers back after.
@@ -1012,6 +1017,8 @@ final class AppModel {
                     Task { @MainActor in self?.launchProgressed(game.id, progress) }
                 }
                 self?.sessions[game.id]?.status = Task.isCancelled ? .stopped : .exited(result.status)
+                self?.windowDisplays[game.id] = nil
+                self?.displayChoices[game.id] = nil
                 // The game's programs are gone: its page shows Play now, not at the next look 2 s on.
                 await self?.refreshRunningPrograms()
                 if !Task.isCancelled {
@@ -1208,6 +1215,48 @@ final class AppModel {
     nonisolated private static func windowsOnScreen(_ prefix: URL?, of include: @escaping @Sendable (BottleProcesses.Entry) -> Bool) async -> Set<Int> {
         guard let prefix else { return [] }
         return await Task.detached(priority: .utility) { BottleProcesses.windowsOnScreen(prefix: prefix, of: include) }.value
+    }
+
+    /// Where the games' windows are now, read off the main thread (CGWindowList and the processes'
+    /// environments). Only games that have reached playing count: a launcher's windows don't say
+    /// where the player put the game.
+    private func followGameDisplays() async {
+        let targets = games.compactMap { game -> (Game.ID, URL)? in
+            guard isRDR2(game), sessions[game.id]?.phase == .playing,
+                  let bottle = bottle(for: game), runningBottles.contains(bottle.id) else { return nil }
+            return (game.id, prefix(of: bottle))
+        }
+        guard !targets.isEmpty else { return }
+        let found = await Task.detached(priority: .utility) {
+            targets.compactMap { id, prefix in
+                BottleProcesses.windowOnDisplay(prefix: prefix).map { (id, $0.pid, $0.display) }
+            }
+        }.value
+        let displays = Displays.current()
+        for (id, pid, displayID) in found {
+            guard let game = games.first(where: { $0.id == id }),
+                  let display = displays.first(where: { $0.id == displayID }) else { continue }
+            let previous = windowDisplays[id]
+            windowDisplays[id] = displayID
+            guard let previous, previous != displayID else {
+                displayChoices[id] = nil
+                continue
+            }
+            // With Accessibility, make the dragged window fill this display now. Without it, the
+            // remembered choice still fits the game on the next launch.
+            if WindowFitter.isAuthorized { WindowFitter.fit(pid: pid, to: display) }
+            let choice = displayChoices[id]
+            let looks = choice?.uuid == display.uuid ? choice!.looks + 1 : 1
+            guard looks >= 3, game.profile.displayUUID != display.uuid else {
+                displayChoices[id] = (display.uuid, looks)
+                continue
+            }
+            var changed = game
+            changed.profile.displayUUID = display.uuid
+            update(changed)
+            displayChoices[id] = nil
+            sessions[id]?.notes.append("Corkscrew will open Red Dead Redemption 2 on \(display.name) next time.")
+        }
     }
 
     /// Red Dead Redemption 2 from Steam, which `restoreRDR2Settings` applies to.

@@ -122,6 +122,39 @@ public enum BottleProcesses {
             .first { pids.contains($0) }
     }
 
+    /// The bottle's largest normal window on screen, with the display it mostly covers. Window
+    /// frames and display bounds are all that's read: no Screen Recording permission, no titles.
+    public static func windowOnDisplay(prefix: URL, of include: (Entry) -> Bool = { _ in true })
+        -> (pid: pid_t, display: CGDirectDisplayID, frame: CGRect)? {
+        let pids = Set(list(prefix: prefix).filter(include).map(\.pid))
+        guard !pids.isEmpty else { return nil }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success else { return nil }
+        let displays = ids.prefix(Int(count)).map { ($0, CGDisplayBounds($0)) }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let candidates = windows.compactMap { window -> (pid: pid_t, frame: CGRect)? in
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let owner = (window[kCGWindowOwnerPID as String] as? Int).map(pid_t.init), pids.contains(owner),
+                  let frame = frame(from: window[kCGWindowBounds as String]),
+                  frame.width >= 200, frame.height >= 150 else { return nil }
+            return (owner, frame)
+        }
+        // Wine keeps hidden windows; the game's is the biggest one on screen.
+        let largest = candidates.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        guard let largest, let display = DisplayGeometry.displayID(for: largest.frame, among: displays) else { return nil }
+        return (largest.pid, display, largest.frame)
+    }
+
+    private static func frame(from value: Any?) -> CGRect? {
+        guard let bounds = value as? [String: Any],
+              let x = (bounds["X"] as? NSNumber)?.doubleValue, let y = (bounds["Y"] as? NSNumber)?.doubleValue,
+              let width = (bounds["Width"] as? NSNumber)?.doubleValue,
+              let height = (bounds["Height"] as? NSNumber)?.doubleValue else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     /// The numbers of the bottle's normal windows on screen (as `hasWindowOnScreen` counts them),
     /// of the processes `include` picks: a number not there before is a window that opened, or one
     /// shown again.

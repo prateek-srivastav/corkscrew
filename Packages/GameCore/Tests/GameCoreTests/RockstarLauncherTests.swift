@@ -177,6 +177,28 @@ struct RockstarLauncherTests {
         }
     }
 
+    /// A Fullscreen game re-pins itself to its configured output: the display has to be written
+    /// even when its screen type means the resolution must stay as the player set it.
+    @Test func writesTheDisplayForFullscreenToo() throws {
+        try withTempDir { prefix in
+            try RockstarLauncher.ensureDX12(prefix: prefix)
+            let file = RockstarLauncher.rdr2Settings(prefix: prefix)
+            var settings = try String(contentsOf: file, encoding: .utf8)
+            let windowed = try #require(settings.range(of: "<windowed value=\"[^\"]*\" />", options: .regularExpression))
+            settings.replaceSubrange(windowed, with: "<windowed value=\"0\" />")
+            try file.write(settings)
+            let width = RockstarLauncher.settingValue("screenWidth", in: settings)
+
+            let desktop = (width: 1920, height: 1080)
+            #expect(try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop, display: (adapter: 1, output: 0)))
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(RockstarLauncher.settingValue("adapterIndex", in: text) == "1")
+            #expect(RockstarLauncher.settingValue("outputIndex", in: text) == "0")
+            #expect(RockstarLauncher.settingValue("screenWidth", in: text) == width, "a fullscreen resolution is the player's")
+            #expect(try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop, display: (adapter: 1, output: 0)) == false)
+        }
+    }
+
     @Test func seesALauncherThatLostItsService() throws {
         try withTempDir { prefix in
             let log = RockstarLauncher.launcherLog(prefix: prefix)

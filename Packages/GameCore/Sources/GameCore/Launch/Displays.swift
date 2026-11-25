@@ -89,6 +89,22 @@ public enum Displays {
     }
 }
 
+/// Which display a window is on: it can straddle two when dragged between them.
+enum DisplayGeometry {
+    /// The display sharing the most area with `window`, or nil when the window is off every display.
+    /// A window dragged between displays belongs to the one it mostly covers.
+    static func displayID(for window: CGRect, among displays: [(id: CGDirectDisplayID, frame: CGRect)]) -> CGDirectDisplayID? {
+        let best = displays.max { overlap(window, $0.frame) < overlap(window, $1.frame) }
+        guard let best, overlap(window, best.frame) > 0 else { return nil }
+        return best.id
+    }
+
+    private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        max(0, min(a.maxX, b.maxX) - max(a.minX, b.minX))
+            * max(0, min(a.maxY, b.maxY) - max(a.minY, b.minY))
+    }
+}
+
 /// The numbering on its own, apart from the Mac's APIs, for tests.
 enum DisplayNumbering {
     /// A display as CoreGraphics describes it.

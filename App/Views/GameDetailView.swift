@@ -59,10 +59,14 @@ struct GameDetailView: View {
                             Text(display.name).tag(display.uuid)
                         }
                     }
-                    .help("Red Dead Redemption 2 opens on this display, at its desktop size. Takes effect the next time it starts.")
+                    .help("Red Dead Redemption 2 opens on this display, at its desktop size. Moving its window while you play also changes it, for the next launch.")
                     if let uuid = game.profile.displayUUID, !displays.contains(where: { $0.uuid == uuid }) {
                         Text("That display isn't connected: the game opens on the main display until it's back.")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !WindowFitter.isAuthorized {
+                        Button("Allow Resizing Game Windows…") { WindowFitter.requestAuthorization() }
+                            .help("Accessibility lets Corkscrew resize the game's window as you move it to another display. Without it, the game still opens there the next time you play.")
                     }
                 }
                 Toggle("Metal HUD (FPS)", isOn: binding(\.profile.metalHUD))
