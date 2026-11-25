@@ -81,9 +81,11 @@ extension RockstarLauncher {
         return (now, (try? String(contentsOf: keptSettings(prefix: prefix), encoding: .utf8)) ?? rdr2TestedSettings)
     }
 
-    /// Settings a restore doesn't decide: sized to each Mac's desktop (`fitWindow`), or the file's own.
+    /// Settings a restore doesn't decide: sized to each Mac's desktop (`fitWindow`), the display
+    /// the player plays on (`adapterIndex`/`outputIndex`), or the file's own.
     static let notTested: Set<String> = ["version", "configSource", "screenWidth", "screenHeight", "screenWidthWindowed",
-                                         "screenHeightWindowed", "resolutionIndex", "resolutionIndexWindowed"]
+                                         "screenHeightWindowed", "resolutionIndex", "resolutionIndexWindowed",
+                                         "adapterIndex", "outputIndex"]
 
     /// Every setting in `text` by name: `<name value="…" />` and `<name>…</name>`.
     static func allSettings(in text: String) -> [String: String] {
@@ -112,10 +114,11 @@ extension RockstarLauncher {
     }
 
     /// Puts back the kept settings, keeping the replaced ones as `system.xml.bak`. Before there are
-    /// kept ones, the tested ones at `desktop`'s size (`restoreTestedSettings`).
-    public static func restoreKeptSettings(prefix: URL, desktop: (width: Int, height: Int)?) throws {
+    /// kept ones, the tested ones at `desktop`'s size (`restoreTestedSettings`), on `display`.
+    public static func restoreKeptSettings(prefix: URL, desktop: (width: Int, height: Int)?,
+                                           display: (adapter: Int, output: Int)? = nil) throws {
         guard let kept = try? String(contentsOf: keptSettings(prefix: prefix), encoding: .utf8) else {
-            return try restoreTestedSettings(prefix: prefix, desktop: desktop)
+            return try restoreTestedSettings(prefix: prefix, desktop: desktop, display: display)
         }
         try replaceSettings(prefix: prefix, with: kept)
     }

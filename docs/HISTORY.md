@@ -53,6 +53,13 @@ Getting RDR2 to run took several fixes, all of them applied automatically before
 - **Small window in the middle of the screen** (if you switch to Windowed Borderless).
   - In Windowed Borderless, RDR2 sizes its window from its resolution setting, and its defaults pick a size smaller than the desktop.
   - Fix: the app sets that resolution to the desktop's size.
+- **The game opened on the MacBook's screen, never the monitor the player plays on.**
+  - Wine's Mac driver gives each Mac display its own Windows adapter: the display with the menu bar first, the rest in the order macOS lists them, mirrored displays left out, one output each. A game's `adapterIndex`/`outputIndex` therefore choose a display, and both stayed at the tested settings' 0 for every Mac.
+  - The window was also always sized to the main display's desktop, whatever display the game put it on.
+  - Fix: a game's profile names a display (`Display` in `Launch/Displays.swift`), saved as the display's UUID rather than its ID, which changes with the cable order. RDR2's panel has a **Display** picker once the Mac has more than one, and before each launch the app writes the chosen display's adapter and output into the game's settings, sized to that display's desktop (Retina mode's doubling included). Each Mac's display list is read as it is, so another player's arrangement works the same way.
+  - A display that isn't connected leaves the game on the main display, and the launch says so.
+  - The display's adapter is ignored when comparing with the tested settings, as the desktop size is: which display the player plays on is theirs.
+  - Proven on the code side (the numbering, the settings written, the tests); whether D3DMetal's RDR2 follows the adapter onto a second display is still unproven on hardware: the one attempt ended at the game's graphics driver prompt.
 - **Fullscreen turned into a window after a Mission Control swipe.** Swiping away while the game starts takes focus from it: Wine hands the foreground to the desktop, and a game in Fullscreen drops to a window and stays there.
   - Fix: the tested settings use Windowed Borderless, sized to the desktop before every launch. Under Wine both modes are a window covering the screen, so it looks the same, and borderless has nothing to drop out of.
   - Tried first: having Wine capture the displays while a fullscreen window is in front (`CaptureDisplaysForFullscreen`), which blocks the swipe. It worked against the symptom by taking Mission Control away, so it went.

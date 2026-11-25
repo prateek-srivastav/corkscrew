@@ -1218,9 +1218,9 @@ final class AppModel {
     /// Puts back RDR2's tested graphics settings, for when the game reset itself to Safe Mode's.
     /// Returns whether it did.
     func restoreRDR2Settings(for game: Game) async -> Bool {
-        guard let (prefix, desktop) = rdr2Target(game) else { return false }
+        guard let (prefix, desktop, display) = rdr2Target(game) else { return false }
         guard await perform("Restoring Red Dead Redemption 2's graphics settings…", {
-            try RockstarLauncher.restoreTestedSettings(prefix: prefix, desktop: desktop)
+            try RockstarLauncher.restoreTestedSettings(prefix: prefix, desktop: desktop, display: display)
         }) != nil else { return false }
         rdr2SettingsDrops[game.id] = nil
         setHasTestedSettings(game, true)
@@ -1231,7 +1231,7 @@ final class AppModel {
     /// (`RockstarLauncher.settingDrops`), once the game isn't running: it saves its settings when
     /// it quits. Levels the player raised become the kept ones first (`keepRaisedSettings`).
     func checkRDR2Settings(for game: Game) async {
-        guard isRDR2(game), !isRunning(game), let (prefix, _) = rdr2Target(game) else { return }
+        guard isRDR2(game), !isRunning(game), let (prefix, _, _) = rdr2Target(game) else { return }
         let (drops, isTested) = await Task.detached(priority: .utility) {
             _ = try? RockstarLauncher.keepRaisedSettings(prefix: prefix)
             return (RockstarLauncher.settingDrops(prefix: prefix), RockstarLauncher.hasTestedSettings(prefix: prefix))
@@ -1240,9 +1240,16 @@ final class AppModel {
         setHasTestedSettings(game, isTested)
     }
 
-    /// Where `game`'s settings are (its bottle's prefix), and the desktop size the game sees.
-    private func rdr2Target(_ game: Game) -> (prefix: URL, desktop: (width: Int, height: Int)?)? {
-        bottle(for: game).map { (prefix(of: $0), RetinaMode.desktopSize(enabled: game.profile.retinaMode)) }
+    /// Where `game`'s settings are (its bottle's prefix), the desktop size the game sees, and the
+    /// display it opens on as its settings' adapter and output.
+    private func rdr2Target(_ game: Game) -> (prefix: URL, desktop: (width: Int, height: Int)?,
+                                             display: (adapter: Int, output: Int)?)? {
+        bottle(for: game).map { bottle in
+            let (display, _) = Displays.resolve(game.profile.displayUUID)
+            return (prefix(of: bottle),
+                    display.map { RetinaMode.desktopSize(enabled: game.profile.retinaMode, display: $0) },
+                    display.map { (adapter: $0.adapterIndex, output: $0.outputIndex) })
+        }
     }
 
     private func setHasTestedSettings(_ game: Game, _ isTested: Bool) {
@@ -1268,15 +1275,18 @@ final class AppModel {
 
     /// Puts back RDR2's kept settings (or `keep`s the lower ones as the player's own).
     func resolveRDR2SettingsDrop(for game: Game, keep: Bool) async {
-        guard let (prefix, desktop) = rdr2Target(game) else { return }
+        guard let (prefix, desktop, display) = rdr2Target(game) else { return }
         let title = keep ? "Keeping Red Dead Redemption 2's graphics settings…" : "Restoring Red Dead Redemption 2's graphics settings…"
         guard await perform(title, {
-            if keep { try RockstarLauncher.keepSettings(prefix: prefix) } else { try RockstarLauncher.restoreKeptSettings(prefix: prefix, desktop: desktop) }
+            if keep { try RockstarLauncher.keepSettings(prefix: prefix) } else {
+                try RockstarLauncher.restoreKeptSettings(prefix: prefix, desktop: desktop, display: display)
+            }
         }) != nil else { return }
         rdr2SettingsDrops[game.id] = nil
         setHasTestedSettings(game, RockstarLauncher.hasTestedSettings(prefix: prefix))
         markSettingsDropAnswered(game)
     }
+
     // MARK: Bottle folders
 
     /// A standard bottle whose Windows folders link to the Mac's: the folders sheet asks whether they

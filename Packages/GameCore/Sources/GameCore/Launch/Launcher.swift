@@ -99,6 +99,8 @@ public enum Launcher {
         case .updated: notes.append("The runtime's modules changed; updated the bottle (wineboot --update).")
         case .updateDeferred: notes.append("The runtime's modules changed, but the bottle is running; it updates on the next launch.")
         }
+        // Before RockstarLauncher.apply, which writes RDR2's tested settings on its first launch.
+        let rdr2HadSettings = FileManager.default.fileExists(atPath: RockstarLauncher.rdr2Settings(prefix: context.location.prefix).path)
         // After the update, which puts Wine's builtin DLLs back in system32.
         if RockstarLauncher.isNeeded(prefix: context.location.prefix) {
             notes += try await RockstarLauncher.apply(in: context, log: paths.logs(for: gameID).appending(path: "rockstar.log"))
@@ -151,6 +153,8 @@ public enum Launcher {
         }
         let logs = paths.logs(for: gameID)
         let prefix = context.location.prefix
+        // The display RDR2 opens on. Windows puts other games' windows on the main display.
+        let rdr2 = RockstarLauncher.hasRDR2(prefix: prefix) ? await Displays.resolve(profile.displayUUID) : nil
         if Steam.isClient(executable), WineServer.isRunning(prefix: context.location.prefix, base: paths.wineServerDirectory) {
             // A running Steam takes this steam.exe's arguments and starts the game in its own session,
             // which keeps the Retina setting it started with; switching would mean quitting Steam.
@@ -161,8 +165,30 @@ public enum Launcher {
             }
         } else {
             try await RetinaMode.apply(profile.retinaMode, in: context, log: logs.appending(path: "retina.log"))
-            if let size = RetinaMode.desktopSize(enabled: profile.retinaMode) {
+            if let display = rdr2?.display {
+                let size = RetinaMode.desktopSize(enabled: profile.retinaMode, display: display)
+                let on = display.isMain ? "" : " on \(display.name)"
+                notes.append("Retina mode \(profile.retinaMode ? "on" : "off"): the game sees a \(size.width)×\(size.height) desktop\(on).")
+            } else if let size = RetinaMode.desktopSize(enabled: profile.retinaMode) {
                 notes.append("Retina mode \(profile.retinaMode ? "on" : "off"): the game sees a \(size.width)×\(size.height) desktop.")
+            }
+        }
+        // The desktop the game sees, with the Retina setting the bottle runs with.
+        if let rdr2 {
+            if rdr2.fellBack {
+                notes.append("The display Red Dead Redemption 2 was set to isn't connected, so it opens on the main display.")
+            }
+            if let display = rdr2.display {
+                let desktop = RetinaMode.desktopSize(enabled: RetinaMode.isEnabled(prefix: prefix), display: display)
+                // Wine gives each Mac display its own adapter (and one output): this is the display
+                // the game puts its window on.
+                if try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop,
+                                                  display: (adapter: display.adapterIndex, output: display.outputIndex),
+                                                  anyScreenType: !rdr2HadSettings) {
+                    notes.append(display.isMain
+                        ? "Sized Red Dead Redemption 2's window to the \(desktop.width)×\(desktop.height) desktop."
+                        : "Set Red Dead Redemption 2 to \(display.name), at its \(desktop.width)×\(desktop.height) desktop.")
+                }
             }
         }
         // After Retina mode, which reads whether the bottle runs: this starts a short Wine session.

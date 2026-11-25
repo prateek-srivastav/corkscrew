@@ -107,7 +107,21 @@ public enum RetinaMode {
     /// when you logged in (Wine only doubles that one).
     public static func desktopSize(enabled: Bool) -> (width: Int, height: Int)? {
         guard let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()) else { return nil }
-        let scale = enabled ? 2 : 1
-        return (mode.width * scale, mode.height * scale)
+        return Desktop.doubled(mode.width, mode.height, enabled: enabled)
+    }
+
+    /// The desktop size Windows programs see on `display`, doubled when Retina mode is on. Wine
+    /// doubles every display's size while it's on (the main display's mode decides), so a game on
+    /// a 1× display gets twice its size too: a sharper-looking setting that costs four times the
+    /// GPU work for no sharper picture there.
+    public static func desktopSize(enabled: Bool, display: Display) -> (width: Int, height: Int) {
+        Desktop.doubled(display.width, display.height, enabled: enabled)
+    }
+
+    private enum Desktop {
+        static func doubled(_ width: Int, _ height: Int, enabled: Bool) -> (width: Int, height: Int) {
+            let scale = enabled ? 2 : 1
+            return (width * scale, height * scale)
+        }
     }
 }

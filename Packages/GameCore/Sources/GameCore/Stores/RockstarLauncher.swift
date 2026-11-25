@@ -220,12 +220,14 @@ public enum RockstarLauncher {
     /// launch that didn't shut down cleanly (Cancel on its graphics driver prompt quits it that way):
     /// Windowed Borderless at 1147×745, everything Low. Run it while the game isn't running; the game
     /// writes its settings back when they change and when it quits.
-    /// Without a `desktop` (no display found) they keep the tested Mac's 1512×982. The tested
-    /// settings become the kept ones (`settingDrops`) again.
-    public static func restoreTestedSettings(prefix: URL, desktop: (width: Int, height: Int)?) throws {
+    /// Without a `desktop` (no display found) they keep the tested Mac's 1512×982. `display` is the
+    /// display to open on, as `fitWindow` takes it. The tested settings become the kept ones
+    /// (`settingDrops`) again.
+    public static func restoreTestedSettings(prefix: URL, desktop: (width: Int, height: Int)?,
+                                             display: (adapter: Int, output: Int)? = nil) throws {
         try replaceSettings(prefix: prefix, with: rdr2TestedSettings)
         try? FileManager.default.removeItem(at: keptSettings(prefix: prefix))
-        if let desktop { try fitWindow(prefix: prefix, desktop: desktop, anyScreenType: true) }
+        if let desktop { try fitWindow(prefix: prefix, desktop: desktop, display: display, anyScreenType: true) }
     }
 
     /// RDR2's screen types (`<windowed value="…" />`).
@@ -235,16 +237,23 @@ public enum RockstarLauncher {
     /// In Windowed Borderless, RDR2 makes its window the size of its resolution setting, and its
     /// defaults (and Safe Mode) pick one smaller than the desktop: 1147×745 on a 1512×982 MacBook,
     /// a small window mid-screen. Sets a borderless window's resolution to the desktop's (also
-    /// after moving between displays). With `anyScreenType`, also a fullscreen or windowed one: for
-    /// the tested settings on their first launch, which were made on another Mac's desktop.
-    /// Returns whether it changed anything.
+    /// after moving between displays), and, with `display`, the adapter and output it opens on
+    /// (`adapterIndex`/`outputIndex`: Wine gives each Mac display its own adapter, so this is the
+    /// display the game puts its window on). With `anyScreenType`, also a fullscreen or windowed
+    /// one: for the tested settings on their first launch, which were made on another Mac's
+    /// desktop. Returns whether it changed anything.
     @discardableResult
-    static func fitWindow(prefix: URL, desktop: (width: Int, height: Int), anyScreenType: Bool = false) throws -> Bool {
+    static func fitWindow(prefix: URL, desktop: (width: Int, height: Int), display: (adapter: Int, output: Int)? = nil,
+                          anyScreenType: Bool = false) throws -> Bool {
         let file = rdr2Settings(prefix: prefix)
         guard var text = try? String(contentsOf: file, encoding: .utf8),
               anyScreenType || settingValue("windowed", in: text) == borderless else { return false }
-        let wanted = ["screenWidth": desktop.width, "screenHeight": desktop.height,
+        var wanted = ["screenWidth": desktop.width, "screenHeight": desktop.height,
                       "screenWidthWindowed": desktop.width, "screenHeightWindowed": desktop.height]
+        if let display {
+            wanted["adapterIndex"] = display.adapter
+            wanted["outputIndex"] = display.output
+        }
         var changed = false
         for (name, value) in wanted.sorted(by: { $0.key < $1.key }) where settingValue(name, in: text) != String(value) {
             guard let range = text.range(of: "<\(name) value=\"[^\"]*\" />", options: .regularExpression) else { continue }

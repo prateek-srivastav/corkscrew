@@ -152,6 +152,31 @@ struct RockstarLauncherTests {
         }
     }
 
+    /// Wine gives each Mac display its own adapter with one output, so the game's settings say which
+    /// display to open on. Which display the player plays on is theirs, like the desktop size: it
+    /// doesn't make the rest of the settings untested.
+    @Test func opensOnTheDisplayItsAdapterAndOutputName() throws {
+        try withTempDir { prefix in
+            try RockstarLauncher.ensureDX12(prefix: prefix)
+            let desktop = (width: 2560, height: 1440)
+            let display = (adapter: 1, output: 0)
+
+            #expect(try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop, display: display, anyScreenType: true))
+            let text = try String(contentsOf: RockstarLauncher.rdr2Settings(prefix: prefix), encoding: .utf8)
+            #expect(RockstarLauncher.settingValue("adapterIndex", in: text) == "1")
+            #expect(RockstarLauncher.settingValue("outputIndex", in: text) == "0")
+            #expect(RockstarLauncher.settingValue("screenWidth", in: text) == "2560")
+            #expect(RockstarLauncher.settingValue("screenHeightWindowed", in: text) == "1440")
+            #expect(RockstarLauncher.hasTestedSettings(prefix: prefix))
+            #expect(try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop, display: display, anyScreenType: true) == false,
+                    "nothing to do the second time")
+
+            // Back to the main display.
+            #expect(try RockstarLauncher.fitWindow(prefix: prefix, desktop: desktop, display: (adapter: 0, output: 0), anyScreenType: true))
+            #expect(RockstarLauncher.settingValue("adapterIndex", in: try String(contentsOf: RockstarLauncher.rdr2Settings(prefix: prefix), encoding: .utf8)) == "0")
+        }
+    }
+
     @Test func seesALauncherThatLostItsService() throws {
         try withTempDir { prefix in
             let log = RockstarLauncher.launcherLog(prefix: prefix)
@@ -173,6 +198,47 @@ struct RockstarLauncherTests {
             #expect(RockstarLauncher.hasLostService(prefix: prefix, since: launch.addingTimeInterval(-60)))
             #expect(!RockstarLauncher.hasLostService(prefix: prefix, since: launch.addingTimeInterval(60)),
                     "an earlier launcher's log, before this launch's launcher starts")
+        }
+    }
+
+    /// `PlayRDR2.exe` only starts Rockstar's launcher, and runs on after the game while the launcher
+    /// closes: it isn't the game running.
+    @Test func tellsTheLauncherStarterFromTheGame() throws {
+        try withTempDir { root in
+            let game = try root.appending(path: "steamapps/common/Red Dead Redemption 2").makeDirectory()
+            let folder = #"c:\program files (x86)\steam\steamapps\common\red dead redemption 2\"#
+            #expect(!RockstarLauncher.isBootstrapper(folder + "playrdr2.exe", installFolder: game), "no Rockstar launcher installer")
+            try game.appending(path: "Redistributables/Rockstar-Games-Launcher.exe").write("installer")
+            #expect(RockstarLauncher.isBootstrapper(folder + "playrdr2.exe", installFolder: game))
+            #expect(!RockstarLauncher.isBootstrapper(folder + "rdr2.exe", installFolder: game))
+            #expect(!RockstarLauncher.isBootstrapper(folder + #"tools\player.exe"#, installFolder: game))
+            #expect(!RockstarLauncher.isBootstrapper(#"c:\program files\rockstar games\launcher\launcher.exe"#, installFolder: game))
+        }
+    }
+
+    /// A launch asks on every wake: only what the launcher wrote since is read, a line cut between
+    /// two reads still counts, and a new log (the launcher started again) is read from its start.
+    @Test func readsTheLauncherLogAsItGrows() throws {
+        try withTempDir { prefix in
+            let log = RockstarLauncher.launcherLog(prefix: prefix)
+            var watch = RockstarLauncher.LostServiceWatch(prefix: prefix, since: Date().addingTimeInterval(-60))
+            try log.write("[2026-10-30 23:02:32.877] [DISPLAY] [Main ] [svc] Connected to service (964 -> 1148)\n[WARNING] Handshake with ser")
+            let beforeTheLine = watch.update()
+            #expect(!beforeTheLine)
+            let handle = try FileHandle(forWritingTo: log)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("vice timed out. Setting message protocol to version 0.\n".utf8))
+            try handle.close()
+            let cutLine = watch.update()
+            #expect(cutLine, "a line cut between two reads")
+
+            var fresh = RockstarLauncher.LostServiceWatch(prefix: prefix, since: Date().addingTimeInterval(-60))
+            try log.write(String(repeating: "[DISPLAY] Connected to service\n", count: 20))
+            let longLog = fresh.update()
+            #expect(!longLog)
+            try log.write("Handshake with service timed out\n")
+            let newLog = fresh.update()
+            #expect(newLog, "a shorter, new log")
         }
     }
 
