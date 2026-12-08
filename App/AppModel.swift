@@ -231,6 +231,7 @@ final class AppModel {
                 self.refreshRunningBottles()
                 await self.refreshRunningPrograms()
                 self.updateWhilePlaying()
+                await self.followGameDisplays()
                 // While Steam may be installing or uninstalling games, look at its manifests now and then
                 // (not while a game runs: Steam doesn't download then, and the game needs the Mac).
                 tick += 1
@@ -498,6 +499,10 @@ final class AppModel {
 
     @ObservationIgnored private var wasGameRunning = false
     @ObservationIgnored private var loweredPrograms: Set<pid_t> = []
+    /// The display the game's window was last seen on, and how long it has been on a new one: a drag
+    /// that lasts a few looks is where the player plays, not a window passing between displays.
+    @ObservationIgnored private var windowDisplays: [Game.ID: CGDirectDisplayID] = [:]
+    @ObservationIgnored private var displayChoices: [Game.ID: (uuid: String?, looks: Int)] = [:]
 
     /// Gives the Mac to a game while one runs: drops decoded art, and (when set) lowers the
     /// launchers once the game is up. Puts the launchers back after.
@@ -1012,6 +1017,8 @@ final class AppModel {
                     Task { @MainActor in self?.launchProgressed(game.id, progress) }
                 }
                 self?.sessions[game.id]?.status = Task.isCancelled ? .stopped : .exited(result.status)
+                self?.windowDisplays[game.id] = nil
+                self?.displayChoices[game.id] = nil
                 // The game's programs are gone: its page shows Play now, not at the next look 2 s on.
                 await self?.refreshRunningPrograms()
                 if !Task.isCancelled {
@@ -1210,6 +1217,48 @@ final class AppModel {
         return await Task.detached(priority: .utility) { BottleProcesses.windowsOnScreen(prefix: prefix, of: include) }.value
     }
 
+    /// Where the games' windows are now, read off the main thread (CGWindowList and the processes'
+    /// environments). Only games that have reached playing count: a launcher's windows don't say
+    /// where the player put the game.
+    private func followGameDisplays() async {
+        let targets = games.compactMap { game -> (Game.ID, URL)? in
+            guard isRDR2(game), sessions[game.id]?.phase == .playing,
+                  let bottle = bottle(for: game), runningBottles.contains(bottle.id) else { return nil }
+            return (game.id, prefix(of: bottle))
+        }
+        guard !targets.isEmpty else { return }
+        let found = await Task.detached(priority: .utility) {
+            targets.compactMap { id, prefix in
+                BottleProcesses.windowOnDisplay(prefix: prefix).map { (id, $0.pid, $0.display) }
+            }
+        }.value
+        let displays = Displays.current()
+        for (id, pid, displayID) in found {
+            guard let game = games.first(where: { $0.id == id }),
+                  let display = displays.first(where: { $0.id == displayID }) else { continue }
+            let previous = windowDisplays[id]
+            windowDisplays[id] = displayID
+            guard let previous, previous != displayID else {
+                displayChoices[id] = nil
+                continue
+            }
+            // With Accessibility, make the dragged window fill this display now. Without it, the
+            // remembered choice still fits the game on the next launch.
+            if WindowFitter.isAuthorized { WindowFitter.fit(pid: pid, to: display) }
+            let choice = displayChoices[id]
+            let looks = choice?.uuid == display.uuid ? choice!.looks + 1 : 1
+            guard looks >= 3, game.profile.displayUUID != display.uuid else {
+                displayChoices[id] = (display.uuid, looks)
+                continue
+            }
+            var changed = game
+            changed.profile.displayUUID = display.uuid
+            update(changed)
+            displayChoices[id] = nil
+            sessions[id]?.notes.append("Corkscrew will open Red Dead Redemption 2 on \(display.name) next time.")
+        }
+    }
+
     /// Red Dead Redemption 2 from Steam, which `restoreRDR2Settings` applies to.
     func isRDR2(_ game: Game) -> Bool {
         game.store?.store == Steam.store && game.store?.appID == RockstarLauncher.rdr2AppID
@@ -1218,9 +1267,9 @@ final class AppModel {
     /// Puts back RDR2's tested graphics settings, for when the game reset itself to Safe Mode's.
     /// Returns whether it did.
     func restoreRDR2Settings(for game: Game) async -> Bool {
-        guard let (prefix, desktop) = rdr2Target(game) else { return false }
+        guard let (prefix, desktop, display) = rdr2Target(game) else { return false }
         guard await perform("Restoring Red Dead Redemption 2's graphics settings…", {
-            try RockstarLauncher.restoreTestedSettings(prefix: prefix, desktop: desktop)
+            try RockstarLauncher.restoreTestedSettings(prefix: prefix, desktop: desktop, display: display)
         }) != nil else { return false }
         rdr2SettingsDrops[game.id] = nil
         setHasTestedSettings(game, true)
@@ -1231,7 +1280,7 @@ final class AppModel {
     /// (`RockstarLauncher.settingDrops`), once the game isn't running: it saves its settings when
     /// it quits. Levels the player raised become the kept ones first (`keepRaisedSettings`).
     func checkRDR2Settings(for game: Game) async {
-        guard isRDR2(game), !isRunning(game), let (prefix, _) = rdr2Target(game) else { return }
+        guard isRDR2(game), !isRunning(game), let (prefix, _, _) = rdr2Target(game) else { return }
         let (drops, isTested) = await Task.detached(priority: .utility) {
             _ = try? RockstarLauncher.keepRaisedSettings(prefix: prefix)
             return (RockstarLauncher.settingDrops(prefix: prefix), RockstarLauncher.hasTestedSettings(prefix: prefix))
@@ -1240,9 +1289,16 @@ final class AppModel {
         setHasTestedSettings(game, isTested)
     }
 
-    /// Where `game`'s settings are (its bottle's prefix), and the desktop size the game sees.
-    private func rdr2Target(_ game: Game) -> (prefix: URL, desktop: (width: Int, height: Int)?)? {
-        bottle(for: game).map { (prefix(of: $0), RetinaMode.desktopSize(enabled: game.profile.retinaMode)) }
+    /// Where `game`'s settings are (its bottle's prefix), the desktop size the game sees, and the
+    /// display it opens on as its settings' adapter and output.
+    private func rdr2Target(_ game: Game) -> (prefix: URL, desktop: (width: Int, height: Int)?,
+                                             display: (adapter: Int, output: Int)?)? {
+        bottle(for: game).map { bottle in
+            let (display, _) = Displays.resolve(game.profile.displayUUID)
+            return (prefix(of: bottle),
+                    display.map { RetinaMode.desktopSize(enabled: game.profile.retinaMode, display: $0) },
+                    display.map { (adapter: $0.adapterIndex, output: $0.outputIndex) })
+        }
     }
 
     private func setHasTestedSettings(_ game: Game, _ isTested: Bool) {
@@ -1268,15 +1324,18 @@ final class AppModel {
 
     /// Puts back RDR2's kept settings (or `keep`s the lower ones as the player's own).
     func resolveRDR2SettingsDrop(for game: Game, keep: Bool) async {
-        guard let (prefix, desktop) = rdr2Target(game) else { return }
+        guard let (prefix, desktop, display) = rdr2Target(game) else { return }
         let title = keep ? "Keeping Red Dead Redemption 2's graphics settings…" : "Restoring Red Dead Redemption 2's graphics settings…"
         guard await perform(title, {
-            if keep { try RockstarLauncher.keepSettings(prefix: prefix) } else { try RockstarLauncher.restoreKeptSettings(prefix: prefix, desktop: desktop) }
+            if keep { try RockstarLauncher.keepSettings(prefix: prefix) } else {
+                try RockstarLauncher.restoreKeptSettings(prefix: prefix, desktop: desktop, display: display)
+            }
         }) != nil else { return }
         rdr2SettingsDrops[game.id] = nil
         setHasTestedSettings(game, RockstarLauncher.hasTestedSettings(prefix: prefix))
         markSettingsDropAnswered(game)
     }
+
     // MARK: Bottle folders
 
     /// A standard bottle whose Windows folders link to the Mac's: the folders sheet asks whether they

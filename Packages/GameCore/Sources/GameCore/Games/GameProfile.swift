@@ -8,6 +8,10 @@ public struct GameProfile: Codable, Sendable, Equatable {
     public var metalFX: Bool
     /// Render at full Retina resolution (sharper, slower). Applied to the prefix registry before launch.
     public var retinaMode: Bool
+    /// The display to open the game on (`Display.uuid`); nil is the main display. Saved instead of
+    /// the display's ID, which changes with the cable order, so the choice survives a reconnect.
+    /// Red Dead Redemption 2's settings carry it now (`adapterIndex`/`outputIndex`).
+    public var displayUUID: String?
     /// Apple's Metal performance HUD (FPS, GPU time, memory).
     public var metalHUD: Bool
     /// Our CPU / RAM / GPU panel (`perf-overlay`) while the game runs.
@@ -31,6 +35,7 @@ public struct GameProfile: Codable, Sendable, Equatable {
         backendOverride: GraphicsBackend? = nil,
         metalFX: Bool = false,
         retinaMode: Bool = false,
+        displayUUID: String? = nil,
         metalHUD: Bool = false,
         performanceOverlay: Bool = false,
         advertiseAVX: Bool = true,
@@ -43,6 +48,7 @@ public struct GameProfile: Codable, Sendable, Equatable {
         self.backendOverride = backendOverride
         self.metalFX = metalFX
         self.retinaMode = retinaMode
+        self.displayUUID = displayUUID
         self.metalHUD = metalHUD
         self.performanceOverlay = performanceOverlay
         self.advertiseAVX = advertiseAVX
@@ -60,6 +66,7 @@ public struct GameProfile: Codable, Sendable, Equatable {
         backendOverride = try c.decodeIfPresent(GraphicsBackend.self, forKey: .backendOverride)
         metalFX = try c.decodeIfPresent(Bool.self, forKey: .metalFX) ?? defaults.metalFX
         retinaMode = try c.decodeIfPresent(Bool.self, forKey: .retinaMode) ?? defaults.retinaMode
+        displayUUID = try c.decodeIfPresent(String.self, forKey: .displayUUID) ?? defaults.displayUUID
         metalHUD = try c.decodeIfPresent(Bool.self, forKey: .metalHUD) ?? defaults.metalHUD
         performanceOverlay = try c.decodeIfPresent(Bool.self, forKey: .performanceOverlay) ?? defaults.performanceOverlay
         advertiseAVX = try c.decodeIfPresent(Bool.self, forKey: .advertiseAVX) ?? defaults.advertiseAVX

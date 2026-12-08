@@ -109,4 +109,15 @@ struct RetinaModeTests {
                 == ["reg", "add", #"HKCU\Software\Wine\X11 Driver"#, "/v", "EmulateModeset", "/t", "REG_SZ", "/d", "y", "/f"])
         #expect(ModeEmulation.command(enabled: false).suffix(3) == ["/d", "n", "/f"])
     }
+
+    /// Wine doubles every display's desktop while Retina mode is on, so a game on a 1× monitor gets
+    /// twice its size: the size the game's window is fitted to has to say so.
+    @Test func doublesTheChosenDisplaysDesktopOnlyInRetinaMode() {
+        let external = Display(id: 3, name: "L27h-4A", uuid: "UUID-3", isMain: false,
+                               width: 2560, height: 1440, scale: 1, adapterIndex: 1, outputIndex: 0)
+        let plain = RetinaMode.desktopSize(enabled: false, display: external)
+        #expect(plain.width == 2560 && plain.height == 1440)
+        let retina = RetinaMode.desktopSize(enabled: true, display: external)
+        #expect(retina.width == 5120 && retina.height == 2880)
+    }
 }

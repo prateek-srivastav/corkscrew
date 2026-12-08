@@ -10,6 +10,7 @@ struct GameDetailView: View {
     @State private var logs: [URL] = []
     @State private var isConfirmingRDR2Restore = false
     @State private var restoredRDR2Settings = false
+    @State private var displays: [Display] = []
 
     var body: some View {
         let session = model.session(for: game)
@@ -49,6 +50,25 @@ struct GameDetailView: View {
                 Toggle("MetalFX upscaling (D3DMetal and DXMT, via the game's DLSS option)", isOn: binding(\.profile.metalFX))
                 Toggle("Retina resolution", isOn: binding(\.profile.retinaMode))
                     .help("The game sees the display's full pixel resolution: sharper, much more GPU work. Applies to the whole bottle.")
+                // Which display the game opens on. Only RDR2's settings carry it so far: they name
+                // their adapter and output, one per Mac display in Wine.
+                if model.isRDR2(game), displays.filter({ $0.uuid != nil }).count > 1 {
+                    Picker("Display", selection: binding(\.profile.displayUUID)) {
+                        Text("Main display").tag(String?.none)
+                        ForEach(displays.filter { $0.uuid != nil }) { display in
+                            Text(display.name).tag(display.uuid)
+                        }
+                    }
+                    .help("Red Dead Redemption 2 opens on this display, at its desktop size. Moving its window while you play also changes it, for the next launch.")
+                    if let uuid = game.profile.displayUUID, !displays.contains(where: { $0.uuid == uuid }) {
+                        Text("That display isn't connected: the game opens on the main display until it's back.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !WindowFitter.isAuthorized {
+                        Button("Allow Resizing Game Windows…") { WindowFitter.requestAuthorization() }
+                            .help("Accessibility lets Corkscrew resize the game's window as you move it to another display. Without it, the game still opens there the next time you play.")
+                    }
+                }
                 Toggle("Metal HUD (FPS)", isOn: binding(\.profile.metalHUD))
                     .help("Drawn by the game itself: no window over it, so it costs the game nothing more.")
                 // A window over a fullscreen game can stop macOS showing its frames directly (the HUD
@@ -120,6 +140,7 @@ struct GameDetailView: View {
         .panelForm()
         .onAppear {
             arguments = ArgumentText.join(game.profile.arguments)
+            displays = Displays.current()
             refreshLogs()
         }
         .onChange(of: session?.log) { refreshLogs() }

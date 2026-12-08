@@ -90,6 +90,8 @@ targets:
         LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: "26.0"
         NSPrincipalClass: NSApplication
+        # Accessibility: resizing a game's window when it's moved to another display.
+        NSAccessibilityUsageDescription: "Corkscrew needs Accessibility to resize a game's window when you move it to another display. Without it, the game still opens there the next time you play."
         # "release" in the DMG and the update zip (scripts/make-dmg.sh); empty in builds from source.
         CorkscrewDistribution: $(CORKSCREW_DISTRIBUTION)
         CFBundleDocumentTypes:
